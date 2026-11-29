@@ -199,5 +199,188 @@ async with semaphore:
     print(f"用户 {user_id} 开始请求")
 ```
 
-## PostgreSQL
+## SQLAlchemy(ORM)
 
+直接使用数据库需要编写大量的SQL语句，这是极其不健康的，为了简化这个过程同时屏蔽不同数据库之间的差异，ORM采用抽象对象的方式完成建表操作
+
+```python
+# 将表映射为一个类
+class User(Base):
+    # 表的名称
+    __tablename__ = "user_account"
+	# 声明表的列
+    # 名称对应数据库中列名
+    # 每列的数据类型由Mapped[]注释的类型决定
+    # 每个表都需要有一个主键，在类中体现为必须有个设置为primary_key=True的属性
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # mapped_column可以自定义更细致的列的属性
+    name: Mapped[str] = mapped_column(String(30))
+    fullname: Mapped[Optional[str]]
+	# relationship表示两个表之间的关联关系
+    addresses: Mapped[List["Address"]] = relationship(
+         back_populates="user", cascade="all, delete-orphan"
+     )
+
+    def __repr__(self) -> str:
+         return f"User(id={self.id!r}, name={self.name!r}, fullname={self.fullname!r})"
+```
+
+### Core API
+
+#### 建立连接
+
+首先需要构建数据库连接字符串，利用`create_engine`构建连接后才能进行后续操作
+
+```python
+'''
+dialect+driver://username:password@host:port/database 
+dialect: 数据库类型，如 mysql, postgresql
+driver: 使用的驱动，如 pymysql, psycopg2
+username/password: 数据库的用户名和密码
+host/port: 数据库服务器地址和端口
+database: 要连接的数据库名称
+'''
+postgresql_url = "postgresql+psycopg2://user:password@localhost:5432/mydatabase"
+postgresql_engine = create_engine(postgresql_url, echo=True)
+```
+
+#### 定义表
+
+数据库中的表可以通过`Table`对象描述
+
+```python
+# 建立连接
+postgresql_url = 'postgresql+psycopg2://postgres:postgre123@localhost:5432/mydb'
+postgresql_engine = create_engine(postgresql_url, echo=True)
+metadata = MetaData()
+
+# 定义一个users表
+users_table = Table(
+    'users', metadata,
+    Column('id', Integer, primary_key=True),
+    Column('name', String(50), nullable=True),
+    Column('email', String(100), unique=True),
+)
+
+# metadata.create_all() 会检查所有与此 metadata 关联的表，并在数据库中创建它们
+metadata.create_all(postgresql_engine)
+```
+
+#### 增删改查
+
+```python
+# 增删改查
+stmt_add = insert(users_table).values(name='Alice', email='alice@example.com')
+with postgresql_engine.connect() as conn:
+    conn.execute(delete(users_table).where(users_table.c.email == "alice@example.com"))
+    result = conn.execute(stmt_add)
+    conn.commit() # Core API 需要手动提交事务
+    print(f"插入成功，主键 ID: {result.inserted_primary_key}")
+
+stmt_find = select(users_table)
+stmt_where = select(users_table).where(users_table.c.name == 'Alice')
+with postgresql_engine.connect() as conn:
+    # 执行查询并获取所有结果
+    results = conn.execute(stmt_find).fetchall()
+    for row in results:
+        print(f"ID: {row.id}, Name: {row.name}, Email: {row.email}")
+
+    result = conn.execute(stmt_where).first()
+    if result:
+        print(f"查询到 Alice: {result}")
+
+stmt_update = (
+    update(users_table)
+    .where(users_table.c.name == 'Alice')
+    .values(email='alice_new@example.com')
+)
+
+with postgresql_engine.connect() as conn:
+    conn.execute(stmt_update)
+    conn.commit()
+    print("Alice 的邮箱已更新。")
+
+stmt_delete = delete(users_table).where(users_table.c.name == 'Alice')
+
+with postgresql_engine.connect() as conn:
+    conn.execute(stmt_delete)
+    conn.commit()
+    print("Alice 的记录已删除。")
+```
+
+### ORM API
+
+ORM与Core不同是将数据库表映射为类，能够以面向对象的方法去处理数据库
+
+#### 声明模型
+
+```python
+# 创建基类
+Base = declarative_base()
+
+# 定义User模型类,继承Base
+class User(Base):
+    __tablename__ = 'users'  # 数据库表名
+
+    # 使用Mapped和mapped_column进行类型注解
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(50))
+    email: Mapped[str] = mapped_column(String(100), unique=True)
+
+    def __repr__(self):
+        return f"<User(id={self.id}, name='{self.name}', email='{self.email}')>"
+
+# 创建表
+Base.metadata.create_all(postgresql_engine)
+```
+
+#### Session
+
+ORM中的工作区，所有增删改查都要现在Sesison中记录在统一commit
+
+```python
+# 会话类创建
+Session = sessionmaker(bind=postgresql_engine)
+
+# 增删改查
+# 创建Session实例
+with Session() as session:
+    # 创建User对象
+    new_user = User(name= 'Bob',email='bob@example.com')
+
+    # 添加对象到Session
+    session.add(new_user)
+
+    # 提交事务，将更改写入数据库
+    session.commit()
+    print(f"新用户已创建: {new_user}")
+
+with Session() as session:
+    # 查询所有用户
+    all_users = session.query(User).all()
+    print(f"所有用户: {all_users}")
+
+    # 按条件查询
+    bob = session.query(User).filter_by(name='Bob').first()
+    print(f"查询到的 Bob: {bob}")
+
+    stmt = select(User).where(User.name == 'Bob')
+    bob = session.execute(stmt).scalar_one_or_none()
+    print(f"2.0 风格查询到的 Bob: {bob}")
+
+with Session() as session:
+    user_update = session.query(User).filter_by(name= 'Bob').first()
+    if user_update:
+        user_update.email = 'bob_new@example.com'
+        session.commit()
+        print("Bob 的邮箱已更新。")
+
+with Session() as session:
+    user_delete = session.query(User).filter_by(name= 'Bob').first()
+    if user_delete:
+        session.delete(user_delete)
+        session.commit()
+        print("Bob 的记录已删除。")
+```
+
+session最好通过`with`上下文管理器使用保证会话在结束后被正确关闭
