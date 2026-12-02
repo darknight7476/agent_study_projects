@@ -1,8 +1,8 @@
 import os
 
 from sqlalchemy import create_engine, MetaData, Table, Column, Integer, String, PrimaryKeyConstraint
-from sqlalchemy import insert, select, update, delete
-from sqlalchemy.orm import declarative_base, Mapped, mapped_column, sessionmaker
+from sqlalchemy import insert, select, update, delete, ForeignKey
+from sqlalchemy.orm import declarative_base, Mapped, mapped_column, sessionmaker, relationship, Session
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -68,6 +68,7 @@ with postgresql_engine.connect() as conn:
     print("Alice 的记录已删除。")
 
 """
+"""
 # orm
 # 创建基类
 Base = declarative_base()
@@ -131,4 +132,36 @@ with Session() as session:
         session.delete(user_delete)
         session.commit()
         print("Bob 的记录已删除。")
+"""
 
+Base = declarative_base()
+class User(Base):
+    __tablename__ = 'users'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(50))
+    # 'addresses' 属性将关联到 Address 对象列表
+    # back_populates 用于建立双向关系
+    addresses: Mapped[list['Address']] = relationship(back_populates='user')
+
+class Address(Base):
+    __tablename__ = 'addresses'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email_address: Mapped[str] = mapped_column(String(100))
+    # ForeignKey 指明了外键约束
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    # 'user' 属性将关联到单个 User 对象
+    user: Mapped["User"] = relationship(back_populates='addresses')
+
+Base.metadata.create_all(postgresql_engine)
+with Session(postgresql_engine) as session:
+    # 创建用户和地址
+    user = User(name='David')
+    address1 = Address(email_address='david@home.com', user=user)
+    address2 = Address(email_address='david@work.com', user=user)
+
+    session.add_all([user, address1, address2])
+    session.commit()
+
+    # 通过关系访问数据
+    retrieved_user = session.query(User).filter_by(name='David').one()
+    print(f"用户 {retrieved_user.name} 的地址: {[addr.email_address for addr in retrieved_user.addresses]}")

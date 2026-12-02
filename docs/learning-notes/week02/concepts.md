@@ -201,7 +201,13 @@ async with semaphore:
 
 ## SQLAlchemy(ORM)
 
-直接使用数据库需要编写大量的SQL语句，这是极其不健康的，为了简化这个过程同时屏蔽不同数据库之间的差异，ORM采用抽象对象的方式完成建表操作
+直接使用数据库需要编写大量的SQL语句，这是极其不健康的，为了简化这个过程同时屏蔽不同数据库之间的差异，ORM采用抽象对象的方式代替数据库原生SQL操作
+
+中间存在以下映射：
+
+1. 数据库表--->python类
+2. 数据库记录--->python对象
+3. 数据库字段--->python对象属性
 
 ```python
 # 将表映射为一个类
@@ -220,16 +226,13 @@ class User(Base):
     addresses: Mapped[List["Address"]] = relationship(
          back_populates="user", cascade="all, delete-orphan"
      )
-
-    def __repr__(self) -> str:
-         return f"User(id={self.id!r}, name={self.name!r}, fullname={self.fullname!r})"
 ```
 
 ### Core API
 
 #### 建立连接
 
-首先需要构建数据库连接字符串，利用`create_engine`构建连接后才能进行后续操作
+首先需要构建数据库连接字符串，利用`create_engine`构建连接后才能进行后续操作(其本身只是一个管理者，重复创建没有收益)
 
 ```python
 '''
@@ -243,6 +246,18 @@ database: 要连接的数据库名称
 postgresql_url = "postgresql+psycopg2://user:password@localhost:5432/mydatabase"
 postgresql_engine = create_engine(postgresql_url, echo=True)
 ```
+
+在创建`engine`时还会创建数据库连接池，最好一个模块创建一个全局连接，多次重复创建会出现污染连接池、连接泄露等问题
+
+> 数据库连接池：**预先创建并维护一组数据库连接，应用需要时从池中借用，用完归还，从而避免频繁创建和销毁连接，并控制数据库连接数量**，基本流程如下
+>
+> ```python
+> 应用请求数据库
+>   -> 从连接池借一个连接
+>   -> 执行 SQL / ORM 操作
+>   -> 提交或回滚事务
+>   -> 连接归还连接池
+> ```
 
 #### 定义表
 
@@ -314,15 +329,23 @@ ORM与Core不同是将数据库表映射为类，能够以面向对象的方法�
 
 #### 声明模型
 
+常见方式利用超类`declarative_base`创建一个基类，所有的ORM都是从该基类派生的子类，具体的映射方法都被写好在基类当中，在子类中只需要定义列即可
+
 ```python
 # 创建基类
 Base = declarative_base()
+# 目前更推荐这种方式
+class Base(DeclarativeBase):
+    pass
 
 # 定义User模型类,继承Base
 class User(Base):
+    # 指定该类映射到哪张表
     __tablename__ = 'users'  # 数据库表名
 
     # 使用Mapped和mapped_column进行类型注解
+    # Mapped主要用于类型检查
+    # mapped_column定义数据库层面列的属性
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(50))
     email: Mapped[str] = mapped_column(String(100), unique=True)
@@ -334,9 +357,72 @@ class User(Base):
 Base.metadata.create_all(postgresql_engine)
 ```
 
+声明式基类主要用来告诉SQLAlchemy哪些类是数据库表类，主要完成：
+
+1. **收集映射信息**：读取类中定义的 `__tablename__`、`mapped_column` 等属性
+2. **构建 `Table` 对象**：在底层的 `MetaData` 集合中，为 `User` 类创建对应的数据库表结构定义
+3. **注册映射器**：将该类与数据库表之间的转换逻辑（Mapper）注册到 SQLAlchemy 的 `registry` 中
+
+> ​	其它类全都继承Base类，所以`Base.metadata`保存了子类所有关于数据库表结构定义的元数据，所以可以只对Base进行`create_all`操作即可创建所有不存在的表，如果是对已知表进行结构变更等操作需要使用`Alembic`迁移
+>
+> ​	必须要先定义模型再建表，不然Base的元数据中不会注册子类
+
 #### Session
 
-ORM中的工作区，所有增删改查都要现在Sesison中记录在统一commit
+ORM中的工作区，所有增删改查都要现在Sesison中记录在统一commit，用于管理ORM对象以及事务
+
+> session中主要是add、flush、commit，整个流程如下所示：
+>
+> ```python
+> transient（游离，未关联 Session）
+>    │ add() / add_all()
+>    ▼
+> pending（已登记，尚无主键，未发 SQL）
+>    │ flush()（自动或手动）
+>    ▼
+> persistent（已写入当前事务，有主键，可被查询命中）
+>    │ commit()
+>    ▼
+> （提交后默认 expire，对象属性过期；Session 关闭后变 detached）
+> ```
+>
+> 需要注意的是`add`并没有写入库，同时同一对象重复插入是不行的，add一个对象会触发级联连带着关联对象一起添加，此时还没写入库无主键
+>
+> flush会把前面的更改全都同步到数据库当前session中,此时还没有完成持久化，其它会话还读不到，同时注意query和execute之前会自动flush一次
+>
+> commit=flush+数据库commit，但是执行过后所有对象都会被标为过期，想要访问之前的对象需要重新发送
+
+> update
+>
+> ```python
+> session.get() → 对象进入 identity map（被 Session 跟踪）
+>        │
+> obj.attr = x → 属性 setter 被拦截，对象标记 dirty，记入 attribute history
+>        │        （仅改内存，无 SQL）
+>        ▼
+> flush() → Unit of Work 比对 history，只对变化的列发 UPDATE（在事务内）
+>        │
+> commit() → 结束事务，改动持久化、对其他会话可见
+> ```
+>
+> SQLAlchemy维护`session.new`（pending）、`session.dirty`（已跟踪且被改）、`session.deleted`三类集合
+>
+> attribute history以`(added, unchanged, deleted)`形式记录修改，每次只会改变被修改的列
+>
+> 如果修改完后不commit，事务结束后修改也会丢失
+
+> delete是反方向的add
+>
+> ```text
+> session.delete(obj) → 对象标记 deleted，加入 session.deleted（仅内存，无 SQL）
+>        │
+> flush() → 发 DELETE 语句（在当前事务内），对象从 identity map 移除
+>        │
+> commit() → 事务提交，删除对其他会话可见，对象变 detached
+>    （若 rollback → DELETE 被撤销，对象恢复 persistent）
+> ```
+>
+> 同时delete智能不能针对刚add还未flush的对象，不会级联删除，同时delete后对象属性仍可访问
 
 ```python
 # 会话类创建
@@ -363,12 +449,17 @@ with Session() as session:
     # 按条件查询
     bob = session.query(User).filter_by(name='Bob').first()
     print(f"查询到的 Bob: {bob}")
-
+	
+    # 推荐做法
     stmt = select(User).where(User.name == 'Bob')
     bob = session.execute(stmt).scalar_one_or_none()
     print(f"2.0 风格查询到的 Bob: {bob}")
 
 with Session() as session:
+    #get
+    # 根据主键查询对象
+	user_update = session.get(User, 1)
+    # query
     user_update = session.query(User).filter_by(name= 'Bob').first()
     if user_update:
         user_update.email = 'bob_new@example.com'
@@ -384,3 +475,71 @@ with Session() as session:
 ```
 
 session最好通过`with`上下文管理器使用保证会话在结束后被正确关闭
+
+sessionmarker只是一个可以批量生成相同配置session的一个工厂，因为每次操作都应该使用独立的session避免相互影响，所以为了避免重复创建操作设计了这样的方式进行配置复用
+
+> execute返回Result，scalars返回ORM对象
+
+#### 数据库迁移
+
+数据库表结构发生变化需要更新，手动更新容易出错，为此可使用`Alembic`自动检测变化并生成迁移脚本
+
+#### 关系定义
+
+ORM还可以处理表之间的关系
+
+> 注意区分
+>
+> | ForeignKey     | 外键，建立数据库层面的关联      |
+> | -------------- | ------------------------------- |
+> | relationship   | 建立 Python 对象之间的关联      |
+> | back_populates | 在两个 ORM 属性之间建立双向关系 |
+
+```python
+class Base(DeclarativeBase):
+    pass
+
+class User(Base):
+    __tablename__ = 'user'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chats: Mapped[list['ChatHistory']] = relationship(
+        back_populates='user'
+    )
+
+class ChatHistory(Base):
+    __tablename__ = 'chathistory'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('user.id'))
+    session_id: Mapped[int] = mapped_column(nullable=False)
+    role: Mapped[Literal['user', 'system', 'assistant']] = mapped_column(String(20),nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    user: Mapped['User'] = relationship(
+        back_populates='chats'
+    )
+```
+
+```text
+users (一)                          chat_history (多)
+┌──────────┐                       ┌──────────────────────┐
+│ id (PK)  │◄──────────────────────│ user_id (FK → users.id)│
+└──────────┘   物理外键在"多"方     │ id (PK)               │
+                                    │ content               │
+                                    └──────────────────────┘
+
+ORM 层：
+User.chats        → Mapped[list[ChatHistory]]  （集合侧，一对多）
+ChatHistory.user  → Mapped["User"]             （标量侧，多对一）
+两者通过 back_populates 配对成同一个关系的两端
+```
+
+关系型数据库要求**"多"的一方必须持有指向"一"的一方的主键**，所以外键必须写在`ChatHistory`
+
+Mapped不同推断出的关系方向以及类型就不同
+
+back_populates能够自动实现内存同步
+
+## 异步ORM
