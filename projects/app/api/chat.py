@@ -1,12 +1,17 @@
+"""
+聊天接口
+"""
+"""
+chat-v1未做持久化记录 已弃用
+
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from .model import ChatResponse, ChatRequest
-from fastapi import FastAPI, HTTPException
+from app.schemas.chat_v1 import ChatResponse, ChatRequest
+from fastapi import APIRouter, HTTPException
 from collections.abc import AsyncIterable
 from openai import AsyncOpenAI
 import os
 
-# 1.初始化fastapi
-app = FastAPI()
+router = APIRouter()
 
 # 2.初始化deepseek
 client = AsyncOpenAI(
@@ -17,7 +22,7 @@ client = AsyncOpenAI(
 
 
 # 3. 实现聊天接口
-@app.post('/chat', response_model=ChatResponse)
+@router.post('/api/chat', response_model=ChatResponse)
 async def deepseek_chat(messages: ChatRequest):
     try:
         response = await client.chat.completions.create(
@@ -41,8 +46,8 @@ async def deepseek_chat(messages: ChatRequest):
         )
 
 
-@app.post('/chat/stream', response_class=EventSourceResponse)
-async def deepseek_chat_stram(messages: ChatRequest) -> AsyncIterable[ServerSentEvent]:
+@router.post('/api/chat/stream', response_class=EventSourceResponse)
+async def deepseek_chat_stream(messages: ChatRequest) -> AsyncIterable[ServerSentEvent]:
     stream = None
     try:
         stream = await client.chat.completions.create(
@@ -80,3 +85,4 @@ async def deepseek_chat_stram(messages: ChatRequest) -> AsyncIterable[ServerSent
     finally:
         if stream is not None:
             await stream.close()
+"""

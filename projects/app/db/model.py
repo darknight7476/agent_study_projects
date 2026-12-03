@@ -1,3 +1,6 @@
+"""
+数据库模型
+"""
 from sqlalchemy.orm import DeclarativeBase, mapped_column, Mapped, relationship
 from sqlalchemy import Text, String, DateTime, func, ForeignKey, BigInteger, Index
 from typing import Literal

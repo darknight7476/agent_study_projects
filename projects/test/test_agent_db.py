@@ -1,4 +1,4 @@
-from projects.db.model import Base, User, Conversations, Messages
+from app.db import Base, User, Conversations, Messages
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from dotenv import load_dotenv
