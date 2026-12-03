@@ -371,6 +371,8 @@ Base.metadata.create_all(postgresql_engine)
 
 ORM中的工作区，所有增删改查都要现在Sesison中记录在统一commit，用于管理ORM对象以及事务
 
+> 一个session只能支持一个begin顶级事务块的绑定如果同时存在多个begin的创建，那么第二个开始就会抛出错误，可以使用begin_nested创建保存点来在内部替换，但是begin_nested只会在创建的时候进行flush，需要内部手动flush不然错误会传到下一个操作导致操作原子性受到影响
+
 > session中主要是add、flush、commit，整个流程如下所示：
 >
 > ```python
@@ -543,3 +545,64 @@ Mapped不同推断出的关系方向以及类型就不同
 back_populates能够自动实现内存同步
 
 ## 异步ORM
+
+异步engine需要使用`create_async_engine`
+
+```python
+engine = create_async_engine(
+    DATABASE_URL,
+    pool_size=10,        # 池里常驻连接数
+    max_overflow=20,     # 高峰期最多再临时建 20 个（超出就排队）
+    pool_timeout=30,     # 借不到连接最多等 30s，超时抛 TimeoutError
+    pool_recycle=1800,   # 连接用满 30 分钟强制回收重建（防止服务端/防火墙悄悄断开）
+    pool_pre_ping=True,  # 借出前先 SELECT 1 探活，死了自动换新的
+)
+```
+
+## 依赖注入
+
+FastAPI自动处理需要的依赖，使用逻辑同`Body`,但是传入的对象是类似函数的可调用对象（不止函数，类也可以），不需要加()
+
+> 使用类时，fastapi会自动获取参数进行创建类
+>
+> 同时支持任意深度的嵌套定义的可调用对象
+
+```python
+from typing import Annotated
+from fastapi import Depends, FastAPI
+
+app = FastAPI()
+
+async def common_parameters(q: str | None = None, skip: int = 0, limit: int = 100):
+    return {"q": q, "skip": skip, "limit": limit}
+
+@app.get("/items/")
+async def read_items(commons: Annotated[dict, Depends(common_parameters)]):
+    return commons
+
+@app.get("/users/")
+async def read_users(commons: Annotated[dict, Depends(common_parameters)]):
+    return commons
+```
+
+当然不是所有的依赖都是路径操作函数需要的，装饰器	和应用同样可以设置依赖项
+
+```python
+async def verify_token(x_token: Annotated[str, Header()]):
+    if x_token != "fake-super-secret-token":
+        raise HTTPException(status_code=400, detail="X-Token header invalid")
+
+
+async def verify_key(x_key: Annotated[str, Header()]):
+    if x_key != "fake-super-secret-key":
+        raise HTTPException(status_code=400, detail="X-Key header invalid")
+    return x_key
+
+app = FastAPI(dependencies=[Depends(verify_token), Depends(verify_key)])
+
+# dependencies参数控制
+@app.get("/items/", dependencies=[Depends(verify_token), Depends(verify_key)])
+async def read_items():
+    return [{"item": "Foo"}, {"item": "Bar"}]
+```
+

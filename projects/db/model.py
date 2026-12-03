@@ -1,6 +1,7 @@
 from sqlalchemy.orm import DeclarativeBase, mapped_column, Mapped, relationship
-from sqlalchemy import Text, String, DateTime, func, ForeignKey, BigInteger
+from sqlalchemy import Text, String, DateTime, func, ForeignKey, BigInteger, Index
 from typing import Literal
+from datetime import datetime
 
 
 class Base(DeclarativeBase):
@@ -13,10 +14,10 @@ class User(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
-    created_at: Mapped[str] = mapped_column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-    conversations: Mapped[list['Conversations']] = relationship(back_populates='user')
+    conversations: Mapped[list['Conversations']] = relationship(back_populates='user',passive_deletes=True)
 
 
 class Conversations(Base):
@@ -25,25 +26,25 @@ class Conversations(Base):
     id: Mapped[int] = mapped_column(BigInteger,primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('user.id', ondelete='CASCADE'),nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
-    created_at: Mapped[str] = mapped_column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     # ?
-    update_at: Mapped[str] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+    update_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
     user: Mapped['User'] = relationship(back_populates='conversations')
     # cascade 定义了父节点变化时子节点如何变化
-    messages: Mapped[list['Messages']] = relationship(back_populates='conversation', cascade='all, delete-orphan')
+    messages: Mapped[list['Messages']] = relationship(back_populates='conversation', cascade='all, delete-orphan', passive_deletes=True)
 
 class Messages(Base):
     __tablename__ = 'messages'
 
     id: Mapped[int] = mapped_column(BigInteger,primary_key=True, autoincrement=True)
-    conversions_id: Mapped[int] = mapped_column(ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=True)
-    created_at: Mapped[str] = mapped_column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     conversation: Mapped['Conversations'] = relationship(back_populates='messages')
