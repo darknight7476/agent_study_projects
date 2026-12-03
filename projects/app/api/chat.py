@@ -86,3 +86,7 @@ async def deepseek_chat_stream(messages: ChatRequest) -> AsyncIterable[ServerSen
         if stream is not None:
             await stream.close()
 """
+
+from fastapi import APIRouter
+
+router = APIRouter()

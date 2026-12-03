@@ -1,4 +1,9 @@
 """
+聊天数据格式
+
+"""
+
+"""
 chat-v1 已弃用
 from pydantic import BaseModel, Field
 from typing import Literal
