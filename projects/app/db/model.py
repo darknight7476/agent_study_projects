@@ -12,7 +12,7 @@ class Base(DeclarativeBase):
 
 
 class User(Base):
-    __tablename__ = 'user'
+    __tablename__ = 'users'
     # autoincrement控制后续主键自增
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
@@ -20,14 +20,14 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-    conversations: Mapped[list['Conversations']] = relationship(back_populates='user',passive_deletes=True)
+    conversations: Mapped[list['Conversations']] = relationship(back_populates='users',passive_deletes=True)
 
 
 class Conversations(Base):
     __tablename__ = 'conversations'
 
     id: Mapped[int] = mapped_column(BigInteger,primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey('user.id', ondelete='CASCADE'),nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'),nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -36,7 +36,7 @@ class Conversations(Base):
     update_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
-    user: Mapped['User'] = relationship(back_populates='conversations')
+    users: Mapped['User'] = relationship(back_populates='conversations')
     # cascade 定义了父节点变化时子节点如何变化
     messages: Mapped[list['Messages']] = relationship(back_populates='conversation', cascade='all, delete-orphan', passive_deletes=True)
 
@@ -46,7 +46,7 @@ class Messages(Base):
     id: Mapped[int] = mapped_column(BigInteger,primary_key=True, autoincrement=True)
     conversation_id: Mapped[int] = mapped_column(ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -1,4 +1,4 @@
-.env
+projects/app/core/.env
 .idea/
 .vscode/
 .venv/

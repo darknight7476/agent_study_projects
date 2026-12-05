@@ -1,17 +1,28 @@
-version: '3.8'
 services:
   postgres:
     image: postgres:latest
     container_name: my-postgres
     environment:
+      POSTGRES_USER: agent
       POSTGRES_PASSWORD: postgre123
-
+      POSTGRES_DB: agent_db
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data  
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    container_name: my-redis
+    command: redis-server --appendonly yes --requirepass redis123
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
     restart: unless-stopped
 
 volumes:
-  postgres_data: 
+  postgres_data:
+  redis_data:

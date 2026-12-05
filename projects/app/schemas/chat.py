@@ -2,13 +2,10 @@
 聊天数据格式
 
 """
-
-"""
-chat-v1 已弃用
 from pydantic import BaseModel, Field
 from typing import Literal
 
-
+# chat-v1 已弃用
 # 请求和响应模型实现
 class ChatMessage(BaseModel):
     role: Literal['user', 'system', 'assistant']
@@ -27,21 +24,15 @@ class ChatResponse(BaseModel):
     model: str
     content: str
     usage_token: int | None = None
-"""
-
-from pydantic import BaseModel, Field
 
 
-class ChatRequest(BaseModel):
+class ChatRequest_History(BaseModel):
     user_id: int
     conversation_id: int
-    messages: str = Field(
-        min_length=1,
-        max_length=10000
-    )
+    messages: list[ChatMessage]
 
 
-class ChatResponse(BaseModel):
+class ChatResponse_History(BaseModel):
     conversation_id: int
     user_message_id: int
     assistant_message_id: int

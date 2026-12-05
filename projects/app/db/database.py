@@ -3,13 +3,10 @@
 """
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from collections.abc import AsyncGenerator
-from dotenv import load_dotenv
-import os
-
-load_dotenv()
+from app.core.config import settings
 
 engine = create_async_engine(
-    os.getenv('postgresql_url'),
+    settings.DATABASE_URL,
     pool_size=5,
     max_overflow=10,
 )
@@ -23,4 +20,8 @@ Session = async_sessionmaker(
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSession() as session:
-        yield session
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
